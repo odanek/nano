@@ -41,25 +41,68 @@ an `HTMLElement`. Reuse `root.render(node)` for external updates and call
   argument names the context. Render `<Theme value="dark"><App /></Theme>` and
   read `useContext(Theme)` in a descendant. A missing provider throws.
 
-## Handle input and styles
+## Handle input and events
 
 Use `onInput` for each edit and `onChange` for the browser's change event.
 Read the input's value from `event.target`. For extracted handlers, import
 types such as `InputEvent<HTMLInputElement>` from Nano. For direct DOM access,
 pass `useRef<HTMLInputElement | null>(null)` to `ref` and guard `.current`.
 
+Use `useEventDispatcher()` to register global handlers scoped to the current
+Nano root. Call `dispatcher.addFilter` inside `useEffect` and return the cleanup
+function it provides to remove the handlers when the effect ends.
+
+```ts
+import { useEffect, useEventDispatcher } from '@nano-ui/nano';
+
+export function useEscape(onEscape: () => void): void {
+  const dispatcher = useEventDispatcher();
+
+  useEffect(() => {
+    return dispatcher.addFilter({
+      onKeyDown(event) {
+        if (event.key === 'Escape') onEscape();
+      },
+    });
+  }, [dispatcher, onEscape]);
+}
+```
+
+## Style components
+
 Define reusable sheets at module scope. Call `useStyleSheet` inside the component
-to register the rules and obtain class names. Apply them with `class`. Use inline
-`style` for values that change with state.
+to register the rules and obtain class names. Nano uses the JSX prop `class`
+where React uses `className`. Use inline `style` for values that change with state.
+
+Use Nano's `css` tagged template to create a class rule and `keyframes` to
+create an `@keyframes` rule. Include both rules in the sheet. For a keyframes
+rule named `fadeIn`, use its generated ID in the class rule's animation
+declaration, as in `animation: ${fadeIn.id} 200ms ease-in;`.
+
+`createStyleSheet` accepts a style object or a callback that returns one. The
+callback runs once when the sheet is created. Use it when one rule references
+another. Here, `${greeting}` expands to the generated class selector, including
+the leading dot.
 
 ```tsx
 import { createStyleSheet, css, useState, useStyleSheet } from '@nano-ui/nano';
 
-const styles = createStyleSheet({
-  field: css`
-    display: grid;
-    gap: 0.5rem;
-  `,
+const styles = createStyleSheet(() => {
+  const greeting = css`
+    color: dimgray;
+  `;
+
+  return {
+    greeting,
+    field: css`
+      display: grid;
+      gap: 0.5rem;
+
+      &:focus-within ${greeting} {
+        color: royalblue;
+      }
+    `,
+  };
 });
 
 export function NameField(): JSX.Element {
@@ -70,7 +113,7 @@ export function NameField(): JSX.Element {
     <label class={classes.field}>
       Name
       <input value={name} onInput={(event) => setName(event.target.value)} />
-      {name ? <span>Hello, {name}!</span> : null}
+      {name ? <span class={classes.greeting}>Hello, {name}!</span> : null}
     </label>
   );
 }
