@@ -88,6 +88,6 @@ where practical and use the Todo sample as the integration check.
 ## Before handing off
 
 Run the narrowest relevant checks first, then run `npm run lint` for source
-changes and `npm run format:check` for source or formatting changes. Report 
-any checks that could not be run and avoid committing generated artifacts unless 
+changes and `npm run format:check` for source or formatting changes. Report
+any checks that could not be run and avoid committing generated artifacts unless
 explicitly requested.
