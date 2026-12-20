@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo.svg" alt="Nano UI logo" width="100">
+</picture>
+
 # Nano UI
 
 **A small, dependency-light UI library for the browser.** Nano UI pairs familiar
