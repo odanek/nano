@@ -10,21 +10,28 @@ export class StyleImpl implements Style {
     this.rule = rule;
   }
 
+  public isKeyframe(): boolean {
+    return this.id.startsWith(keyframePrefix);
+  }
+
   public toString(): string {
     return this.id;
   }
 }
 
+const stylePrefix = 's';
+const keyframePrefix = 'k';
+
 let lastId = 0;
-function nextId(): StyleId {
-  return 's' + ++lastId;
+function nextId(prefix: string): StyleId {
+  return prefix + ++lastId;
 }
 
 export function css(
   strings: TemplateStringsArray,
   ...values: unknown[]
 ): Style {
-  const id = nextId();
+  const id = nextId(stylePrefix);
   const definition = join(strings, values);
   const rule = `.${id} {${definition}}`;
   return new StyleImpl(id, rule);
@@ -34,7 +41,7 @@ export function keyframes(
   strings: TemplateStringsArray,
   ...values: unknown[]
 ): Style {
-  const id = nextId();
+  const id = nextId(keyframePrefix);
   const definition = join(strings, values);
   const rule = `@keyframes ${id} {${definition}}`;
   return new StyleImpl(id, rule);
@@ -48,8 +55,10 @@ function join(strings: TemplateStringsArray, values: unknown[]): string {
     if (value === null || value === undefined) {
       throw new Error('Style value contains null or undefined');
     }
+    const isStyle = value instanceof StyleImpl;
+    const isKeyframe = isStyle && value.isKeyframe();
     const valueString =
-      value instanceof StyleImpl ? '.' + value.id : value.toString();
+      isStyle && !isKeyframe ? '.' + value.id : value.toString();
     parts.push(valueString, strings[i + 1]);
   }
   return parts.join('');

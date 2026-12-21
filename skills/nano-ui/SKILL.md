@@ -75,9 +75,9 @@ to register the rules and obtain class names. Nano uses the JSX prop `class`
 where React uses `className`. Use inline `style` for values that change with state.
 
 Use Nano's `css` tagged template to create a class rule and `keyframes` to
-create an `@keyframes` rule. Include both rules in the sheet. For a keyframes
-rule named `fadeIn`, use its generated ID in the class rule's animation
-declaration, as in `animation: ${fadeIn.id} 200ms ease-in;`.
+create an `@keyframes` rule. Include both rules in the sheet. Interpolate the
+keyframes rule directly in `animation` or `animation-name`. Nano expands
+`${fadeIn}` to the generated animation name.
 
 `createStyleSheet` accepts a style object or a callback that returns one. The
 callback runs once when the sheet is created. Use it when one rule references
@@ -85,14 +85,27 @@ another. Here, `${greeting}` expands to the generated class selector, including
 the leading dot.
 
 ```tsx
-import { createStyleSheet, css, useState, useStyleSheet } from '@nano-ui/nano';
+import {
+  createStyleSheet,
+  css,
+  keyframes,
+  useState,
+  useStyleSheet,
+} from '@nano-ui/nano';
 
 const styles = createStyleSheet(() => {
+  const fadeIn = keyframes`
+    from {
+      opacity: 0;
+    }
+  `;
   const greeting = css`
     color: dimgray;
+    animation: ${fadeIn} 200ms ease-in;
   `;
 
   return {
+    fadeIn,
     greeting,
     field: css`
       display: grid;
