@@ -1,9 +1,8 @@
 - Unit tests
 - Architecture
+  - Get rid of global state (rendering, hooks, effects, styling)
   - Proper handling of SVG namespace
   - Rendering and effects are global and not transactional
-  - Styling is global
   - Rendering twice into the same container creates independent fiber trees and installs multiple event dispatchers
   - Single declarative event registry
-- Create a Nano skill for AI
 - Vite plugin for css-in-js minification

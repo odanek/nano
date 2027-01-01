@@ -67,7 +67,7 @@ export class RootImpl implements Root {
     this.dispatcher.disconnect(this.container);
     this.render(null);
     this.cancelUpdate();
-    this.mounted = true;
+    this.mounted = false;
   }
 
   private cancelUpdate(): void {
