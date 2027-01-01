@@ -1,7 +1,14 @@
 {
   "compilerOptions": {
+    "noEmit": true,
+
+    "jsx": "react-jsx",
+    "jsxImportSource": "@nano-ui/nano",
+    "paths": {
+      "@nano-ui/nano/jsx-runtime": ["./src/jsx/runtime.ts"]
+    },
+
     "rootDir": "./src",
-    "outDir": "dist",
     "declaration": true,
 
     "target": "es2023",
@@ -28,6 +35,5 @@
 
     // "exactOptionalPropertyTypes": true
   },
-  "include": ["./src/**/*.ts"],
-  "exclude": ["./src/**/*.test.ts"]
+  "include": ["./src/**/*.ts", "./src/**/*.tsx"]
 }

@@ -1,5 +1,11 @@
 import { Fiber } from '../reconciler/fiber';
-import { beginHooks, endHooks, Hook, HookTag } from '../hooks/hook';
+import {
+  Hook,
+  HookTag,
+  MountHookContext,
+  UpdateHookContext,
+  withHooks,
+} from '../hooks/hook';
 import type { ReducerHookPayload } from '../hooks/payload';
 import { objectEquals } from '../shared/object';
 import type { Component, Renderable } from '../api/renderable';
@@ -12,15 +18,14 @@ export function renderFunctionComponent(
   current: Fiber | null,
   workInProgress: Fiber,
 ): Renderable {
-  beginHooks(workInProgress, current === null);
-
   const Component = workInProgress.type as Component;
   const props = workInProgress.pendingProps;
-  const children = Component(props);
+  const context =
+    current === null
+      ? new MountHookContext(workInProgress)
+      : new UpdateHookContext(workInProgress);
 
-  endHooks();
-
-  return children;
+  return withHooks(context, () => Component(props));
 }
 
 export function updateFunctionComponent(

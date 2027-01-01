@@ -26,7 +26,7 @@ provides JSX, a virtual DOM, hooks and CSS-in-JS utilities.
   its package exports, so build `packages/nano` before type-checking or
   building it.
 - `vitest.config.ts`: test configuration; tests live next to sources as
-  `packages/**/*.test.ts`.
+  `packages/**/*.test.ts` or `*.test.tsx`.
 - `README.md`: project overview and usage docs.
 - `TODO.md`: planned work.
 
@@ -66,8 +66,10 @@ where practical and use the Todo sample as the integration check.
   commas where applicable.
 - Keep browser-facing APIs fully typed. When adding JSX or DOM props, update the
   corresponding declarations in `src/jsx/intrinsic/` and `src/dom/` as needed.
-- Name test files `*.test.ts` next to the code they cover; they are excluded
-  from the build and type-checked through `tsconfig.test.json`.
+- Name test files `*.test.ts` next to the code they cover, or `*.test.tsx` when
+  they render components; `tsconfig.json` covers them for editors and type
+  checking, and `tsconfig.build.json` excludes them from the build. JSX in tests
+  compiles against `src/`, so no build is needed to run them.
 
 ## Change guidance
 

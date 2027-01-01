@@ -78,81 +78,274 @@ export type HookDispatcher = {
   useEventDispatcher: EventDispatcherHook;
 };
 
-const mountDispatcher: HookDispatcher = {
-  useState: mountState,
-  useEffect: mountEffect,
-  useLayoutEffect: mountLayoutEffect,
-  useContext: mountContext,
-  useStyleSheet: mountStyleSheet,
-  useReducer: mountReducer,
-  useRef: mountRef,
-  useCallback: mountCallback,
-  useMemo: mountMemo,
-  useEventDispatcher: mountEventDispatcher,
-};
+let activeContext: HookDispatcher | null = null;
 
-const updateDispatcher: HookDispatcher = {
-  useState: updateState,
-  useEffect: updateEffect,
-  useLayoutEffect: updateLayoutEffect,
-  useContext: updateContext,
-  useStyleSheet: updateStyleSheet,
-  useReducer: updateReducer,
-  useRef: updateRef,
-  useCallback: updateCallback,
-  useMemo: updateMemo,
-  useEventDispatcher: mountEventDispatcher,
-};
-
-let hookDispatcher: HookDispatcher | null = null;
-let workInProgressFiber: Fiber | null = null;
-let workInProgressHook: Hook | null = null;
-let currentHook: Hook | null = null;
-
-export function beginHooks(fiber: Fiber, mount: boolean): void {
-  workInProgressFiber = fiber;
-  hookDispatcher = mount ? mountDispatcher : updateDispatcher;
-}
-
-export function endHooks(): void {
-  currentHook = null;
-  workInProgressHook = null;
-  workInProgressFiber = null;
-  hookDispatcher = null;
-}
-
-function mountWorkInProgressHook(tag: HookTagValue): Hook {
-  const hook = new Hook(tag);
-
-  if (workInProgressHook === null) {
-    (workInProgressFiber as Fiber).memoizedState = hook;
-  } else {
-    workInProgressHook.next = hook;
+/**
+ * Runs `render` with `context` serving all hook calls. The previous context is
+ * always restored, so renders can be nested and a failed render leaks no state.
+ */
+export function withHooks<T>(context: HookDispatcher, render: () => T): T {
+  const previousContext = activeContext;
+  activeContext = context;
+  try {
+    return render();
+  } finally {
+    activeContext = previousContext;
   }
-  workInProgressHook = hook;
-
-  return hook;
 }
 
-function updateWorkInProgressHook(tag: HookTagValue): Hook {
-  if (currentHook === null) {
-    const current = (workInProgressFiber as Fiber).alternate as Fiber;
-    currentHook = current.memoizedState as Hook;
-  } else {
-    currentHook = currentHook.next;
+function getActiveContext(): HookDispatcher {
+  if (activeContext === null) {
+    throw new Error('Hooks can only be called while rendering a component');
+  }
+  return activeContext;
+}
+
+/** Hook state of a single component render. */
+abstract class HookContext {
+  protected readonly fiber: Fiber;
+  private workInProgressHook: Hook | null;
+
+  constructor(fiber: Fiber) {
+    this.fiber = fiber;
+    this.workInProgressHook = null;
   }
 
-  if (currentHook === null) {
-    throw new Error('Rendered more hooks than during the previous render');
-  } else if (currentHook.tag !== tag) {
-    throw new Error(
-      'Hook type mismatch. Always render hooks in the same order.',
+  public useEventDispatcher(): EventDispatcher {
+    const rootFiber = findFiberRoot(this.fiber);
+    const root = rootFiber!.stateNode as RootImpl;
+    return root.dispatcher;
+  }
+
+  protected appendHook(tag: HookTagValue): Hook {
+    const hook = new Hook(tag);
+
+    if (this.workInProgressHook === null) {
+      this.fiber.memoizedState = hook;
+    } else {
+      this.workInProgressHook.next = hook;
+    }
+    this.workInProgressHook = hook;
+
+    return hook;
+  }
+}
+
+/** Serves the first render of a component. */
+export class MountHookContext extends HookContext implements HookDispatcher {
+  public useState<T>(initialState: T): [T, (value: T) => void] {
+    return this.useReducer(stateReducer, initialState);
+  }
+
+  public useEffect(create: EffectCreator, deps: readonly unknown[]): void {
+    const hook = this.appendHook(HookTag.Effect);
+    const payload = createEffectPayload(
+      create,
+      deps,
+      EffectFlag.Create | EffectFlag.Passive,
     );
+    hook.payload = payload;
+    pushPassiveEffect(payload);
   }
 
-  const hook = mountWorkInProgressHook(tag);
-  hook.payload = currentHook.payload;
-  return hook;
+  public useLayoutEffect(
+    create: EffectCreator,
+    deps: readonly unknown[],
+  ): void {
+    const hook = this.appendHook(HookTag.Effect);
+    hook.payload = createEffectPayload(create, deps, EffectFlag.Create);
+    this.fiber.effectTag |= EffectTag.Effect;
+  }
+
+  public useContext<T>(context: Context<T>): T {
+    this.appendHook(HookTag.Context);
+    const key = getContextKey(context);
+    addContextType(this.fiber, key);
+    const fullContext = this.fiber.fullContext;
+    if (!objectHasOwnProperty(fullContext, key)) {
+      throw new Error(
+        `Context value for context '${getContextName(context)}' not defined`,
+      );
+    }
+    return fullContext[key] as T;
+  }
+
+  public useStyleSheet<S extends StyleBundle>(
+    styleSheet: StyleSheet<S>,
+  ): Record<keyof S, string> {
+    const hook = this.appendHook(HookTag.Style);
+    const payload = styleSheet;
+    hook.payload = payload;
+    this.fiber.effectTag |= EffectTag.Style;
+    return payload.classNames;
+  }
+
+  public useReducer<T, A>(
+    reducer: Reducer<T, A>,
+    initialState: T,
+  ): [T, (action: A) => void] {
+    const hook = this.appendHook(HookTag.Reducer);
+    const payload = createReducerPayload(this.fiber, reducer, initialState);
+    hook.payload = payload;
+    return [initialState, payload.dispatch];
+  }
+
+  public useRef<T>(initialValue: T): Ref<T> {
+    const hook = this.appendHook(HookTag.Ref);
+    const ref = createRef(initialValue);
+    hook.payload = ref;
+    return ref;
+  }
+
+  public useCallback<T extends AnyFunction>(
+    callback: T,
+    deps: readonly unknown[],
+  ): T {
+    const hook = this.appendHook(HookTag.Callback);
+    const payload = createCallbackPayload(callback, deps);
+    hook.payload = payload;
+    return payload.callback;
+  }
+
+  public useMemo<T>(create: () => T, deps: readonly unknown[]): T {
+    const hook = this.appendHook(HookTag.Memo);
+    const payload = createMemoPayload(create, deps);
+    hook.payload = payload;
+    return payload.value;
+  }
+}
+
+/** Serves re-renders, carrying hook payloads over from the previous render. */
+export class UpdateHookContext extends HookContext implements HookDispatcher {
+  private currentHook: Hook | null = null;
+
+  public useState<T>(initialState: T): [T, (value: T) => void] {
+    return this.useReducer(stateReducer, initialState);
+  }
+
+  public useEffect(create: EffectCreator, deps: readonly unknown[]): void {
+    const hook = this.updateHook(HookTag.Effect);
+    const payload = hook.payload as EffectHookPayload;
+    if (!arrayEquals(payload.deps, deps)) {
+      payload.flags |= EffectFlag.Destroy;
+      pushPassiveEffect(payload);
+      const updatedPayload = createEffectPayload(
+        create,
+        deps,
+        EffectFlag.Create | EffectFlag.Passive,
+      );
+      hook.payload = updatedPayload;
+      pushPassiveEffect(updatedPayload);
+    }
+  }
+
+  public useLayoutEffect(
+    create: EffectCreator,
+    deps: readonly unknown[],
+  ): void {
+    const hook = this.updateHook(HookTag.Effect);
+    const payload = hook.payload as EffectHookPayload;
+    if (!arrayEquals(payload.deps, deps)) {
+      hook.payload = createEffectPayload(create, deps, EffectFlag.Create);
+      this.fiber.effectTag |= EffectTag.Effect;
+    }
+  }
+
+  public useContext<T>(context: Context<T>): T {
+    this.updateHook(HookTag.Context);
+    const key = getContextKey(context);
+    const fullContext = this.fiber.fullContext;
+    if (!objectHasOwnProperty(fullContext, key)) {
+      throw new Error('Context value not defined');
+    }
+    return fullContext[key] as T;
+  }
+
+  public useStyleSheet<S extends StyleBundle>(
+    styleSheet: StyleSheet<S>,
+  ): Record<keyof S, string> {
+    const hook = this.updateHook(HookTag.Style);
+    let payload = hook.payload as StyleSheetHookPayload<S>;
+    if (payload !== styleSheet) {
+      payload = styleSheet;
+      hook.payload = payload;
+      this.fiber.effectTag |= EffectTag.Style;
+    }
+    return payload.classNames;
+  }
+
+  public useReducer<T, A>(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    reducer: Reducer<T, A>,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    initialState: T,
+  ): [T, (action: A) => void] {
+    const hook = this.updateHook(HookTag.Reducer);
+    const payload = hook.payload as ReducerHookPayload;
+    if (payload.dirty) {
+      payload.memoizedState = payload.nextState;
+      payload.nextState = null;
+      payload.dirty = false;
+    }
+    payload.fiber = this.fiber;
+    return [payload.memoizedState as T, payload.dispatch];
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  public useRef<T>(initialValue: T): Ref<T> {
+    const hook = this.updateHook(HookTag.Ref);
+    return hook.payload as Ref<T>;
+  }
+
+  public useCallback<T extends AnyFunction>(
+    callback: T,
+    deps: readonly unknown[],
+  ): T {
+    const hook = this.updateHook(HookTag.Callback);
+    const payload = hook.payload as CallbackHookPayload<T>;
+    if (!arrayEquals(payload.deps, deps)) {
+      const updatedPayload = (hook.payload = createCallbackPayload(
+        callback,
+        deps,
+      ));
+      return updatedPayload.callback;
+    } else {
+      return payload.callback;
+    }
+  }
+
+  public useMemo<T>(create: () => T, deps: readonly unknown[]): T {
+    const hook = this.updateHook(HookTag.Memo);
+    const payload = hook.payload as MemoHookPayload<T>;
+    if (!arrayEquals(payload.deps, deps)) {
+      const newPayload = createMemoPayload(create, deps);
+      hook.payload = newPayload;
+      return newPayload.value;
+    } else {
+      return payload.value;
+    }
+  }
+
+  private updateHook(tag: HookTagValue): Hook {
+    if (this.currentHook === null) {
+      const current = this.fiber.alternate as Fiber;
+      this.currentHook = current.memoizedState as Hook | null;
+    } else {
+      this.currentHook = this.currentHook.next;
+    }
+
+    if (this.currentHook === null) {
+      throw new Error('Rendered more hooks than during the previous render');
+    } else if (this.currentHook.tag !== tag) {
+      throw new Error(
+        'Hook type mismatch. Always render hooks in the same order.',
+      );
+    }
+
+    const hook = this.appendHook(tag);
+    hook.payload = this.currentHook.payload;
+    return hook;
+  }
 }
 
 function stateReducer<T>(currentState: T, value: T): T {
@@ -165,254 +358,56 @@ function addContextType(fiber: Fiber, key: ContextKey): void {
   }
 }
 
-function mountState<T>(initialState: T): [T, (value: T) => void] {
-  return mountReducer(stateReducer, initialState);
-}
-
-function mountEffect(create: EffectCreator, deps: readonly unknown[]): void {
-  const hook = mountWorkInProgressHook(HookTag.Effect);
-  const payload = createEffectPayload(
-    create,
-    deps,
-    EffectFlag.Create | EffectFlag.Passive,
-  );
-  hook.payload = payload;
-  pushPassiveEffect(payload);
-}
-
-function mountLayoutEffect(
-  create: EffectCreator,
-  deps: readonly unknown[],
-): void {
-  const hook = mountWorkInProgressHook(HookTag.Effect);
-  hook.payload = createEffectPayload(create, deps, EffectFlag.Create);
-  (workInProgressFiber as Fiber).effectTag |= EffectTag.Effect;
-}
-
-function mountContext<T>(context: Context<T>): T {
-  mountWorkInProgressHook(HookTag.Context);
-  const key = getContextKey(context);
-  addContextType(workInProgressFiber as Fiber, key);
-  const fullContext = (workInProgressFiber as Fiber).fullContext;
-  if (!objectHasOwnProperty(fullContext, key)) {
-    throw new Error(
-      `Context value for context '${getContextName(context)}' not defined`,
-    );
-  }
-  return fullContext[key] as T;
-}
-
-function mountStyleSheet<S extends StyleBundle>(
-  styleSheet: StyleSheet<S>,
-): Record<keyof S, string> {
-  const hook = mountWorkInProgressHook(HookTag.Style);
-  const payload = styleSheet;
-  hook.payload = payload;
-  (workInProgressFiber as Fiber).effectTag |= EffectTag.Style;
-  return payload.classNames;
-}
-
-function mountReducer<T, A>(
-  reducer: Reducer<T, A>,
-  initialState: T,
-): [T, (action: A) => void] {
-  const hook = mountWorkInProgressHook(HookTag.Reducer);
-  const payload = createReducerPayload(
-    workInProgressFiber as Fiber,
-    reducer,
-    initialState,
-  );
-  hook.payload = payload;
-  return [initialState, payload.dispatch];
-}
-
-function mountRef<T>(initialValue: T): Ref<T> {
-  const hook = mountWorkInProgressHook(HookTag.Ref);
-  const ref = createRef(initialValue);
-  hook.payload = ref;
-  return ref;
-}
-
-function mountCallback<T extends AnyFunction>(
-  callback: T,
-  deps: readonly unknown[],
-): T {
-  const hook = mountWorkInProgressHook(HookTag.Callback);
-  const payload = createCallbackPayload(callback, deps);
-  hook.payload = payload;
-  return payload.callback;
-}
-
-function mountMemo<T>(create: () => T, deps: readonly unknown[]): T {
-  const hook = mountWorkInProgressHook(HookTag.Memo);
-  const payload = createMemoPayload(create, deps);
-  hook.payload = payload;
-  return payload.value;
-}
-
-function mountEventDispatcher(): EventDispatcher {
-  const rootFiber = findFiberRoot(workInProgressFiber as Fiber);
-  const root = rootFiber!.stateNode as RootImpl;
-  return root.dispatcher;
-}
-
-function updateState<T>(initialState: T): [T, (value: T) => void] {
-  return updateReducer(stateReducer, initialState);
-}
-
-function updateEffect(create: EffectCreator, deps: readonly unknown[]): void {
-  const hook = updateWorkInProgressHook(HookTag.Effect);
-  const payload = hook.payload as EffectHookPayload;
-  if (!arrayEquals(payload.deps, deps)) {
-    payload.flags |= EffectFlag.Destroy;
-    pushPassiveEffect(payload);
-    const updatedPayload = createEffectPayload(
-      create,
-      deps,
-      EffectFlag.Create | EffectFlag.Passive,
-    );
-    hook.payload = updatedPayload;
-    pushPassiveEffect(updatedPayload);
-  }
-}
-
-function updateLayoutEffect(
-  create: EffectCreator,
-  deps: readonly unknown[],
-): void {
-  const hook = updateWorkInProgressHook(HookTag.Effect);
-  const payload = hook.payload as EffectHookPayload;
-  if (!arrayEquals(payload.deps, deps)) {
-    hook.payload = createEffectPayload(create, deps, EffectFlag.Create);
-    (workInProgressFiber as Fiber).effectTag |= EffectTag.Effect;
-  }
-}
-
-function updateContext<T>(context: Context<T>): T {
-  updateWorkInProgressHook(HookTag.Context);
-  const key = getContextKey(context);
-  const fullContext = (workInProgressFiber as Fiber).fullContext;
-  if (!objectHasOwnProperty(fullContext, key)) {
-    throw new Error('Context value not defined');
-  }
-  return fullContext[key] as T;
-}
-
-function updateStyleSheet<S extends StyleBundle>(
-  styleSheet: StyleSheet<S>,
-): Record<keyof S, string> {
-  const hook = updateWorkInProgressHook(HookTag.Style);
-  let payload = hook.payload as StyleSheetHookPayload<S>;
-  if (payload !== styleSheet) {
-    payload = styleSheet;
-    hook.payload = payload;
-    (workInProgressFiber as Fiber).effectTag |= EffectTag.Style;
-  }
-  return payload.classNames;
-}
-
-function updateReducer<T, A>(
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  reducer: Reducer<T, A>,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  initialState: T,
-): [T, (action: A) => void] {
-  const hook = updateWorkInProgressHook(HookTag.Reducer);
-  const payload = hook.payload as ReducerHookPayload;
-  if (payload.dirty) {
-    payload.memoizedState = payload.nextState;
-    payload.nextState = null;
-    payload.dirty = false;
-  }
-  payload.fiber = workInProgressFiber as Fiber;
-  return [payload.memoizedState as T, payload.dispatch];
-}
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function updateRef<T>(initialValue: T): Ref<T> {
-  const hook = updateWorkInProgressHook(HookTag.Ref);
-  return hook.payload as Ref<T>;
-}
-
-function updateCallback<T extends AnyFunction>(
-  callback: T,
-  deps: readonly unknown[],
-): T {
-  const hook = updateWorkInProgressHook(HookTag.Callback);
-  const payload = hook.payload as CallbackHookPayload<T>;
-  if (!arrayEquals(payload.deps, deps)) {
-    const updatedPayload = (hook.payload = createCallbackPayload(
-      callback,
-      deps,
-    ));
-    return updatedPayload.callback;
-  } else {
-    return payload.callback;
-  }
-}
-
-function updateMemo<T>(create: () => T, deps: readonly unknown[]): T {
-  const hook = updateWorkInProgressHook(HookTag.Memo);
-  const payload = hook.payload as MemoHookPayload<T>;
-  if (!arrayEquals(payload.deps, deps)) {
-    const newPayload = createMemoPayload(create, deps);
-    hook.payload = newPayload;
-    return newPayload.value;
-  } else {
-    return payload.value;
-  }
-}
-
 export function useState<T>(initialState: T): [T, (value: T) => void] {
-  return (hookDispatcher as HookDispatcher).useState(initialState);
+  return getActiveContext().useState(initialState);
 }
 
 export function useEffect(
   create: EffectCreator,
   deps: readonly unknown[],
 ): void {
-  (hookDispatcher as HookDispatcher).useEffect(create, deps);
+  getActiveContext().useEffect(create, deps);
 }
 
 export function useLayoutEffect(
   create: EffectCreator,
   deps: readonly unknown[],
 ): void {
-  (hookDispatcher as HookDispatcher).useLayoutEffect(create, deps);
+  getActiveContext().useLayoutEffect(create, deps);
 }
 
 export function useContext<T>(context: Context<T>): T {
-  return (hookDispatcher as HookDispatcher).useContext(context);
+  return getActiveContext().useContext(context);
 }
 
 export function useStyleSheet<S extends StyleBundle>(
   styleSheet: StyleSheet<S>,
 ): Record<keyof S, string> {
-  return (hookDispatcher as HookDispatcher).useStyleSheet(styleSheet);
+  return getActiveContext().useStyleSheet(styleSheet);
 }
 
 export function useReducer<T, A>(
   reducer: Reducer<T, A>,
   initialState: T,
 ): [T, (action: A) => void] {
-  return (hookDispatcher as HookDispatcher).useReducer(reducer, initialState);
+  return getActiveContext().useReducer(reducer, initialState);
 }
 
 export function useRef<T>(initialValue: T): Ref<T> {
-  return (hookDispatcher as HookDispatcher).useRef(initialValue);
+  return getActiveContext().useRef(initialValue);
 }
 
 export function useCallback<T extends AnyFunction>(
   callback: T,
   deps: readonly unknown[],
 ): T {
-  return (hookDispatcher as HookDispatcher).useCallback(callback, deps);
+  return getActiveContext().useCallback(callback, deps);
 }
 
 export function useMemo<T>(create: () => T, deps: readonly unknown[]): T {
-  return (hookDispatcher as HookDispatcher).useMemo(create, deps);
+  return getActiveContext().useMemo(create, deps);
 }
 
 export function useEventDispatcher(): EventDispatcher {
-  return (hookDispatcher as HookDispatcher).useEventDispatcher();
+  return getActiveContext().useEventDispatcher();
 }
