@@ -1,4 +1,5 @@
 import { markInstanceFiber, Fiber } from './fiber';
+import type { WorkContext } from './work-context';
 import { createElementInstance } from '../dom/element';
 import { createTextInstance } from '../dom/text';
 import type { RootState } from '../core/root';
@@ -21,12 +22,13 @@ import type { PropsWithChildren, Renderable } from '../api/renderable';
 export function beginWork(
   current: Fiber | null,
   workInProgress: Fiber,
+  workContext: WorkContext,
 ): Fiber | null {
   propagateContext(workInProgress);
 
   switch (workInProgress.kind) {
     case VNodeKind.Component:
-      return beginComponent(current, workInProgress);
+      return beginComponent(current, workInProgress, workContext);
     case VNodeKind.Root:
       return beginRoot(current as Fiber, workInProgress);
     case VNodeKind.Element:
@@ -63,6 +65,7 @@ function propagateContext(workInProgress: Fiber): void {
 function beginComponent(
   current: Fiber | null,
   workInProgress: Fiber,
+  workContext: WorkContext,
 ): Fiber | null {
   if (current !== null) {
     const shouldUpdate = updateFunctionComponent(current, workInProgress);
@@ -72,7 +75,11 @@ function beginComponent(
     }
   }
 
-  const nextChildren = renderFunctionComponent(current, workInProgress);
+  const nextChildren = renderFunctionComponent(
+    current,
+    workInProgress,
+    workContext,
+  );
   reconcileChildren(current, workInProgress, nextChildren);
   return workInProgress.child;
 }

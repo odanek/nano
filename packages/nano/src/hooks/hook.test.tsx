@@ -8,6 +8,7 @@ import {
 } from './hook';
 import { VNodeKind } from '../api/vnode';
 import { createFiber, createWorkInProgress } from '../reconciler/fiber';
+import { WorkContext } from '../reconciler/work-context';
 import { render } from '../core/render';
 
 // Components that render null never touch the DOM, so an event target is enough
@@ -19,10 +20,13 @@ describe('hook.ts', () => {
   describe('withHooks', () => {
     it('runs hooks against a fiber without a root', () => {
       const current = createFiber(VNodeKind.Component, {}, null);
-      const ref = withHooks(new MountHookContext(current), () => useRef(1));
+      const ref = withHooks(
+        new MountHookContext(current, new WorkContext()),
+        () => useRef(1),
+      );
 
       const workInProgress = createWorkInProgress(current, {});
-      const context = new UpdateHookContext(workInProgress);
+      const context = new UpdateHookContext(workInProgress, new WorkContext());
 
       expect(withHooks(context, () => useRef(2))).toBe(ref);
       expect(ref.current).toBe(1);
@@ -30,10 +34,12 @@ describe('hook.ts', () => {
 
     it('rejects a different hook order on update', () => {
       const current = createFiber(VNodeKind.Component, {}, null);
-      withHooks(new MountHookContext(current), () => useRef(1));
+      withHooks(new MountHookContext(current, new WorkContext()), () =>
+        useRef(1),
+      );
 
       const workInProgress = createWorkInProgress(current, {});
-      const context = new UpdateHookContext(workInProgress);
+      const context = new UpdateHookContext(workInProgress, new WorkContext());
 
       expect(() => withHooks(context, () => useState(1))).toThrow(
         'Hook type mismatch',

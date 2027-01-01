@@ -1,26 +1,39 @@
 import { Fiber } from './fiber';
-import { runEffects, cleanupEffects } from '../hooks/effect';
+import {
+  cleanupEffects,
+  destroyReplacedLayoutEffects,
+  type PassiveEffectQueue,
+} from '../hooks/effect';
 import { visitFibersDepthFirst } from '../core/traversal';
 import { VNodeKind } from '../api/vnode';
 
-export function commitBeforeMutation(current: Fiber | null): void {
+export function commitBeforeMutation(
+  current: Fiber | null,
+  finishedWork: Fiber,
+): void {
   if (current !== null) {
-    runEffects(current);
+    destroyReplacedLayoutEffects(current, finishedWork);
   }
 }
 
-export function commitBeforeDeletion(current: Fiber): void {
-  visitFibersDepthFirst(current, commitBeforeUnmount, null);
+export function commitBeforeDeletion(
+  current: Fiber,
+  passiveEffects: PassiveEffectQueue,
+): void {
+  visitFibersDepthFirst(
+    current,
+    (fiber) => commitBeforeUnmount(fiber, passiveEffects),
+    null,
+  );
 }
 
-function commitBeforeUnmount(current: Fiber): void {
+function commitBeforeUnmount(
+  current: Fiber,
+  passiveEffects: PassiveEffectQueue,
+): void {
   switch (current.kind) {
     case VNodeKind.Component:
-      commitBeforeUnmountFunctionComponent(current);
+      cleanupEffects(current, passiveEffects);
       return;
   }
-}
-
-function commitBeforeUnmountFunctionComponent(current: Fiber): void {
-  cleanupEffects(current);
 }

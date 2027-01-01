@@ -1,9 +1,9 @@
 - Unit tests
 - E2E tests in a real browser
 - Architecture
-  - Get rid of global state (rendering, effects, styling)
+  - Get rid of global state (styling)
   - Proper handling of SVG namespace
-  - Rendering and effects are global and not transactional
+  - Rendering is not transactional
   - Rendering twice into the same container creates independent fiber trees and installs multiple event dispatchers
   - Single declarative event registry
 - Vite plugin for css-in-js minification

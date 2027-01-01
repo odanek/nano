@@ -26,30 +26,72 @@ export const EffectFlag = {
   Passive: 0x04,
 };
 
-export let passiveEffects: EffectHookPayload[] = [];
-let passiveEffectHandle: number | null = null;
+/** Effects of a single root that run asynchronously after its commits. */
+export class PassiveEffectQueue {
+  private effects: EffectHookPayload[] = [];
+  private flushHandle: ReturnType<typeof setTimeout> | null = null;
 
-export function runEffects(fiber: Fiber): void {
-  for (
-    let hook = fiber.memoizedState as Hook | null;
-    hook !== null;
-    hook = hook.next
-  ) {
-    if (hook.tag === HookTag.Effect) {
-      const effect = hook.payload as EffectHookPayload;
-      const passive = isFlag(effect.flags, EffectFlag.Passive);
-      if (!passive) {
-        if (isFlag(effect.flags, EffectFlag.Create)) {
-          createEffect(effect);
-        } else if (isFlag(effect.flags, EffectFlag.Destroy)) {
-          destroyEffect(effect);
-        }
+  public push(effect: EffectHookPayload): void {
+    this.effects.push(effect);
+  }
+
+  public scheduleFlush(): void {
+    if (this.effects.length > 0 && this.flushHandle === null) {
+      this.flushHandle = setTimeout(() => this.flush(), 0);
+    }
+  }
+
+  public flush(): void {
+    if (this.flushHandle !== null) {
+      clearTimeout(this.flushHandle);
+      this.flushHandle = null;
+    }
+
+    const effects = this.effects;
+    this.effects = [];
+
+    for (const effect of effects) {
+      if (isFlag(effect.flags, EffectFlag.Create)) {
+        createEffect(effect);
+      } else if (isFlag(effect.flags, EffectFlag.Destroy)) {
+        destroyEffect(effect);
       }
     }
   }
 }
 
-export function cleanupEffects(fiber: Fiber): void {
+export function createLayoutEffects(finishedWork: Fiber): void {
+  for (
+    let hook = finishedWork.memoizedState as Hook | null;
+    hook !== null;
+    hook = hook.next
+  ) {
+    if (isLayoutEffect(hook) && isFlag(hook.payload.flags, EffectFlag.Create)) {
+      createEffect(hook.payload);
+    }
+  }
+}
+
+export function destroyReplacedLayoutEffects(
+  current: Fiber,
+  finishedWork: Fiber,
+): void {
+  let hook = current.memoizedState as Hook | null;
+  let finishedHook = finishedWork.memoizedState as Hook | null;
+
+  while (hook !== null && finishedHook !== null) {
+    if (isLayoutEffect(hook) && hook.payload !== finishedHook.payload) {
+      destroyEffect(hook.payload);
+    }
+    hook = hook.next;
+    finishedHook = finishedHook.next;
+  }
+}
+
+export function cleanupEffects(
+  fiber: Fiber,
+  passiveEffects: PassiveEffectQueue,
+): void {
   for (
     let hook = fiber.memoizedState as Hook | null;
     hook !== null;
@@ -68,37 +110,13 @@ export function cleanupEffects(fiber: Fiber): void {
   }
 }
 
-export function pushPassiveEffect(effect: EffectHookPayload): void {
-  passiveEffects.push(effect);
-}
-
-export function schedulePassiveEffects(): void {
-  if (passiveEffects.length === 0) {
-    return;
-  }
-
-  passiveEffectHandle = window.setTimeout((): void => {
-    passiveEffectHandle = null;
-    runPassiveEffects();
-  }, 0);
-}
-
-export function runPassiveEffects(): void {
-  if (passiveEffectHandle !== null) {
-    clearTimeout(passiveEffectHandle);
-    passiveEffectHandle = null;
-  }
-
-  const effects = passiveEffects;
-  passiveEffects = [];
-
-  for (const effect of effects) {
-    if (isFlag(effect.flags, EffectFlag.Create)) {
-      createEffect(effect);
-    } else if (isFlag(effect.flags, EffectFlag.Destroy)) {
-      destroyEffect(effect);
-    }
-  }
+function isLayoutEffect(
+  hook: Hook,
+): hook is Hook & { payload: EffectHookPayload } {
+  return (
+    hook.tag === HookTag.Effect &&
+    !isFlag((hook.payload as EffectHookPayload).flags, EffectFlag.Passive)
+  );
 }
 
 function createEffect(effect: EffectHookPayload): void {

@@ -16,6 +16,7 @@ import type { StyleBundle, StyleSheet } from '../api/style';
 import type { Context } from '../api/context';
 import type { Ref } from '../api/ref';
 import { Fiber } from '../reconciler/fiber';
+import type { WorkContext } from '../reconciler/work-context';
 import { RootImpl } from '../core/root';
 import {
   type EffectHookPayload,
@@ -28,7 +29,7 @@ import {
   createCallbackPayload,
   createMemoPayload,
 } from '../hooks/payload';
-import { EffectFlag, EffectTag, pushPassiveEffect } from '../hooks/effect';
+import { EffectFlag, EffectTag } from '../hooks/effect';
 import { objectHasOwnProperty } from '../shared/object';
 import { arrayEquals } from '../shared/array';
 import type { AnyFunction } from '../shared/type';
@@ -104,10 +105,12 @@ function getActiveContext(): HookDispatcher {
 /** Hook state of a single component render. */
 abstract class HookContext {
   protected readonly fiber: Fiber;
+  protected readonly workContext: WorkContext;
   private workInProgressHook: Hook | null;
 
-  constructor(fiber: Fiber) {
+  constructor(fiber: Fiber, workContext: WorkContext) {
     this.fiber = fiber;
+    this.workContext = workContext;
     this.workInProgressHook = null;
   }
 
@@ -145,7 +148,7 @@ export class MountHookContext extends HookContext implements HookDispatcher {
       EffectFlag.Create | EffectFlag.Passive,
     );
     hook.payload = payload;
-    pushPassiveEffect(payload);
+    this.workContext.pushPassiveEffect(payload);
   }
 
   public useLayoutEffect(
@@ -228,14 +231,14 @@ export class UpdateHookContext extends HookContext implements HookDispatcher {
     const payload = hook.payload as EffectHookPayload;
     if (!arrayEquals(payload.deps, deps)) {
       payload.flags |= EffectFlag.Destroy;
-      pushPassiveEffect(payload);
+      this.workContext.pushPassiveEffect(payload);
       const updatedPayload = createEffectPayload(
         create,
         deps,
         EffectFlag.Create | EffectFlag.Passive,
       );
       hook.payload = updatedPayload;
-      pushPassiveEffect(updatedPayload);
+      this.workContext.pushPassiveEffect(updatedPayload);
     }
   }
 

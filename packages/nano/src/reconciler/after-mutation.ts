@@ -1,8 +1,8 @@
 import { Fiber } from './fiber';
-import { runEffects } from '../hooks/effect';
+import { createLayoutEffects } from '../hooks/effect';
 
 export function commitAfterMutation(finishedWork: Fiber): void {
-  runEffects(finishedWork);
+  createLayoutEffects(finishedWork);
 }
 
 export function commitAttachRef(finishedWork: Fiber): void {

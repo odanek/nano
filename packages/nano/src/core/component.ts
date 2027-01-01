@@ -1,4 +1,5 @@
 import { Fiber } from '../reconciler/fiber';
+import type { WorkContext } from '../reconciler/work-context';
 import {
   Hook,
   HookTag,
@@ -17,13 +18,14 @@ type ComponentProps = PlainObject;
 export function renderFunctionComponent(
   current: Fiber | null,
   workInProgress: Fiber,
+  workContext: WorkContext,
 ): Renderable {
   const Component = workInProgress.type as Component;
   const props = workInProgress.pendingProps;
   const context =
     current === null
-      ? new MountHookContext(workInProgress)
-      : new UpdateHookContext(workInProgress);
+      ? new MountHookContext(workInProgress, workContext)
+      : new UpdateHookContext(workInProgress, workContext);
 
   return withHooks(context, () => Component(props));
 }

@@ -1,4 +1,5 @@
 import { createWorkInProgress, Fiber } from './fiber';
+import { WorkContext } from './work-context';
 import { RootImpl, type RootProps } from '../core/root';
 import { beginWork } from './begin-work';
 import { completeWork } from './complete-work';
@@ -13,33 +14,33 @@ import {
 } from './mutation';
 import { commitAfterMutation, commitAttachRef } from './after-mutation';
 import { visitFibersDepthFirst } from '../core/traversal';
-import {
-  EffectTag,
-  runPassiveEffects,
-  schedulePassiveEffects,
-} from '../hooks/effect';
+import { EffectTag, type PassiveEffectQueue } from '../hooks/effect';
 import { isFlag } from '../shared/flags';
 
 export function performSyncWorkOnRoot(root: RootImpl): void {
   // console.time('Virtual dom update');
 
-  runPassiveEffects();
+  root.passiveEffects.flush();
 
   const workInProgress = createWorkInProgress(root.current, null);
   root.workInProgress = workInProgress;
 
-  workLoopSync(workInProgress as Fiber<unknown>);
-  commitRoot(root);
+  const workContext = new WorkContext();
+  workLoopSync(workInProgress as Fiber<unknown>, workContext);
+  commitRoot(root, workContext);
 
-  schedulePassiveEffects();
+  root.passiveEffects.scheduleFlush();
 
   // console.timeEnd('Virtual dom update');
 }
 
-function workLoopSync(workInProgress: Fiber | null): void {
+function workLoopSync(
+  workInProgress: Fiber | null,
+  workContext: WorkContext,
+): void {
   while (workInProgress !== null) {
     const unitOfWork = workInProgress;
-    workInProgress = performUnitOfWork(workInProgress);
+    workInProgress = performUnitOfWork(workInProgress, workContext);
 
     if (workInProgress === null) {
       workInProgress = completeUnitOfWork(unitOfWork);
@@ -47,9 +48,12 @@ function workLoopSync(workInProgress: Fiber | null): void {
   }
 }
 
-function performUnitOfWork(unitOfWork: Fiber): Fiber | null {
+function performUnitOfWork(
+  unitOfWork: Fiber,
+  workContext: WorkContext,
+): Fiber | null {
   const current = unitOfWork.alternate;
-  const next = beginWork(current, unitOfWork);
+  const next = beginWork(current, unitOfWork, workContext);
   unitOfWork.memoizedProps = unitOfWork.pendingProps;
   return next;
 }
@@ -73,9 +77,15 @@ function completeUnitOfWork(unitOfWork: Fiber): Fiber | null {
   return null;
 }
 
-function commitRoot(root: RootImpl): void {
+function commitRoot(root: RootImpl, workContext: WorkContext): void {
+  workContext.commitPassiveEffects(root.passiveEffects);
+
   const finishedWork = root.workInProgress as Fiber;
-  visitFibersDepthFirst(finishedWork, fiberBeforeMutation, null);
+  visitFibersDepthFirst(
+    finishedWork,
+    (fiber) => fiberBeforeMutation(fiber, root.passiveEffects),
+    null,
+  );
   visitFibersDepthFirst(
     finishedWork,
     commitDeletionEffects,
@@ -86,18 +96,21 @@ function commitRoot(root: RootImpl): void {
   visitFibersDepthFirst(finishedWork, null, fiberAfterMutation);
 }
 
-function fiberBeforeMutation(fiber: Fiber): void {
+function fiberBeforeMutation(
+  fiber: Fiber,
+  passiveEffects: PassiveEffectQueue,
+): void {
   const current = fiber.alternate;
   const effectTag = fiber.effectTag;
 
   if (isFlag(effectTag, EffectTag.Effect)) {
-    commitBeforeMutation(current);
+    commitBeforeMutation(current, fiber);
   }
 
   const deletions = fiber.deletions;
   if (deletions !== null) {
     for (const childToDelete of deletions) {
-      commitBeforeDeletion(childToDelete);
+      commitBeforeDeletion(childToDelete, passiveEffects);
     }
   }
 }

@@ -1,6 +1,7 @@
 import { performSyncWorkOnRoot } from '../reconciler/work-loop.js';
 import { createFiber, Fiber } from '../reconciler/fiber.js';
 import { EventDispatcher } from '../dom/dispatcher.js';
+import { PassiveEffectQueue } from '../hooks/effect.js';
 import { VNodeKind } from '../api/vnode.js';
 import type { Renderable } from '../api/renderable.js';
 import type { Root } from '../api/root.js';
@@ -17,6 +18,7 @@ export class RootImpl implements Root {
   public workInProgress: Fiber<RootProps> | null;
   public mounted: boolean;
   public dispatcher: EventDispatcher;
+  public readonly passiveEffects: PassiveEffectQueue;
   private updateHandle: number | null;
 
   constructor(container: Element) {
@@ -29,6 +31,7 @@ export class RootImpl implements Root {
     this.workInProgress = null;
     this.updateHandle = null;
     this.mounted = true;
+    this.passiveEffects = new PassiveEffectQueue();
 
     this.dispatcher = new EventDispatcher();
     this.dispatcher.connect(container);
